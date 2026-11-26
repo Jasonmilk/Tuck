@@ -50,6 +50,27 @@ use crate::redact::{PLACEHOLDER_MIN_DIGITS, PLACEHOLDER_PREFIX};
 use crate::notify::{Denial, fanout};
 
 /// Govern one request/response round trip.
+
+/// M6-A：响应侧记录体的**唯一构造点**（纯函数，可测）。
+///
+/// `model` 进 payload ⇒ 入 hash（形态甲）。历史条不动；新条及其后续 `prev_hash` 随之变化
+/// —— 这是「零 hash 变更只对历史条成立」的直接后果。
+pub(crate) fn response_payload(
+    status: &str,
+    misses: u64,
+    session: &str,
+    caller: &serde_json::Value,
+    model: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "status": status,
+        "demap_miss": misses,
+        "session": session,
+        "caller": caller,
+        "model": model,
+    })
+}
+
 pub async fn governed_chat(
     State(p): State<Arc<Pipeline>>,
     headers: HeaderMap,
@@ -78,6 +99,9 @@ pub async fn governed_chat(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("local")
         .to_string();
+
+    /// M6-A：本轮的模型名（若请求声明了）。**在准入块之外**取，供流式闭包内的响应记录使用。
+    let model_label: Option<String> = body.get("model").and_then(Value::as_str).map(str::to_string);
 
     // Access gate (H-2, ADR-0005): admission runs before detection — a
     // destination that is not allowed never has its payload read.
@@ -273,6 +297,7 @@ pub async fn governed_chat(
                 let session = session.clone();
                 let trace = trace_id.clone();
                 let caller = caller_of(&caller);
+                let model_label = model_label.clone();
                 let stream = futures_util::stream::unfold(
                     (upstream.bytes_stream(), String::new()),
                     move |(mut stream, mut carry)| {
@@ -282,6 +307,7 @@ pub async fn governed_chat(
                         let pipeline = pipeline.clone();
                         let trace = trace.clone();
                         let caller = caller.clone();
+                        let model_label = model_label.clone();
                         async move {
                             use futures_util::StreamExt;
                             match stream.next().await {
@@ -321,12 +347,9 @@ pub async fn governed_chat(
                                 } else {
                                     None
                                 };
-                                record(&pipeline, "response", &trace, json!({
-                                    "status": "ok",
-                                    "demap_miss": misses,
-                                    "session": session,
-                                    "caller": caller,
-                                }));
+                                record(&pipeline, "response", &trace, response_payload(
+                                    "ok", misses, &session, &caller, model_label.clone().as_deref(),
+                                ));
                                 final_chunk.map(|c| (c, (stream, String::new())))
                             }
                         }
@@ -667,5 +690,21 @@ mod tests {
             }
             assert_eq!(steps.last().unwrap(), expected, "split at {b}: final output");
         }
+    }
+
+    // ── M6-A：响应侧记录带 model（形态甲）────────────────────────────────────
+    #[test]
+    fn response_payload_names_the_model_when_declared() {
+        let p = response_payload("ok", 0, "sess-1", &serde_json::json!({"caller":"c"}), Some("coder-3b"));
+        assert_eq!(p["model"], "coder-3b", "本轮由哪个模型服务必须写进 payload");
+        assert_eq!(p["status"], "ok");
+        assert_eq!(p["demap_miss"], 0);
+    }
+
+    #[test]
+    fn response_payload_leaves_model_null_when_absent() {
+        let p = response_payload("ok", 2, "sess-2", &serde_json::json!({}), None);
+        assert!(p["model"].is_null(), "未声明就是 null，不编默认模型名");
+        assert_eq!(p["demap_miss"], 2);
     }
 }
