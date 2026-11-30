@@ -319,3 +319,21 @@ async fn chat_completions(
             .into_response(),
     }
 }
+
+/// Mount **only** the security-gate endpoint on a caller-supplied router.
+///
+/// Why this exists: the gate handler always lived on `Gateway` state, while the served
+/// pipeline is built from `GatewayState` — so the gate was routable in one builder and
+/// 404 in the other. Mounting the single route keeps the handler unchanged and avoids
+/// merging two routers that would collide on `/v1/chat/completions`.
+///
+/// The caller passes only the upstream URL here: the static access table and the audit
+/// chain are configured elsewhere today, so in this build the gate answers honestly
+/// (`gate=none`, observe mode) instead of pretending it decided.
+pub fn mount_security_gate(router: axum::Router, upstream: impl Into<String>) -> axum::Router {
+    let config = GatewayConfig { upstream: upstream.into(), ..Default::default() };
+    let gate: axum::Router = axum::Router::new()
+        .route("/v1/security/gate", axum::routing::post(security_gate))
+        .with_state(std::sync::Arc::new(Gateway::new(config)));
+    router.merge(gate)
+}

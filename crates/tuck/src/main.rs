@@ -153,6 +153,8 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
     };
 
     let router = governance_router(std::sync::Arc::new(state), rules, tuck_gateway::matrix::PolicyMatrix::default(), auth);
+    // ① 安全门挂到 served router：同一端口、只多这一条路由（不 merge 两个完整 router，避免 path 冲突）。
+    let router = tuck_gateway::mount_security_gate(router, gw.upstream.clone());
     let addr = format!("{}:{}", config.server.host, config.server.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
 
