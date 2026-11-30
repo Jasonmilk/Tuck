@@ -380,11 +380,16 @@ pub async fn governed_chat(
                                 }
                             }
                         }
+                        /* M6-A 补齐（2026-12-01）：只补 model，不动 status 的类型 ——
+                         * 非流式的 status 历来是**数字**（Cellrix `status(): Option<u16>` 依赖它）；
+                         * 复用 `response_payload` 会把 status 变成字符串，那是另一处行为改变，不做。
+                         * 语义与流式一致：声明了就写请求自报值，未声明写 null。 */
                         record(&p, "response", &trace_id, json!({
                             "status": status.as_u16(),
                             "demap_miss": misses,
                             "session": session,
                             "caller": caller_of(&caller),
+                            "model": model_label,
                         }));
                         (status, out_headers, Json(resp_body)).into_response()
                     }
