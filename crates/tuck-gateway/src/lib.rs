@@ -198,8 +198,9 @@ struct GateResponseOut {
  *
  * ★ 它遵守本仓自己的 I7（`pipeline/mod.rs:171`）：**"没有装门"必须明说，不得看起来像门通过了。**
  *   ⇒ 所以 `reason` 里写清 `gate=none`，而不是返回一个空的 reason 冒充"检查过了"。
- * ★ 观察态：本阶段一律 `pass`（**不改行为** —— 让 M2 的接线可以独立验证）。
- *   真正的判定（policy / access / catastrophic）在 M1b 接上；审计行也在 M1b 落（M1 验收②）。 */
+ * ★ 判定**照实报**（2026-12-03）：`decision` 由准入表的 `effect` 派生（`Allow→pass` / `Deny→reject`），
+ *   与审计行同一套词。**是否拦由 `observe_only` 决定**并随响应下发 —— 观察态记录不拦、收紧态拦。
+ *   （原句「本阶段一律 pass」写于 M1a 只装端点的时候，按覆盖链留 git 历史。） */
 async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateCheckIn>) -> Response {
     /* ★ M1b-2a：接【准入表】（access）。判定用既有的 `AccessTable::admit(scope, capability)`
      * （`access.rs:133`），它返回的 `Admission` **自带 `rule_id` 与 `observe_only`** ——
