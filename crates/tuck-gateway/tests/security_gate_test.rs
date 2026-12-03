@@ -10,7 +10,7 @@ use axum::http::{Request, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use tuck_gateway::{AccessConfig, AccessTable, Effect, Gateway, GatewayConfig};
+use tuck_gateway::{AccessConfig, AccessRule, AccessTable, Effect, Gateway, GatewayConfig};
 use tower::ServiceExt;
 
 fn mock_upstream() -> Router {
@@ -75,8 +75,15 @@ async fn gate_reason_names_whether_a_gate_is_installed() {
 /// `reason` 里必须看得到"它本来会拒、理由是什么"（否则观察模式就成了静默）。
 #[tokio::test]
 async fn installed_gate_names_its_verdict_even_in_observe_mode() {
+    /* 一条**允许**规则 + 默认拒绝：这样同一次测试里能同时看到 reject 与 pass，
+     * 否则 `decision` 是否只是常量就无从判断（判据要能红，也要能绿）。 */
     let table = AccessTable::compile(
-        vec![],
+        vec![AccessRule {
+            id: "allow-allow_me".to_string(),
+            scope: "anaphase".to_string(),
+            capability: "allow_me".to_string(),
+            effect: Effect::Allow,
+        }],
         AccessConfig { default_action: Effect::Deny, observe_only: true },
     )
     .expect("compile");
@@ -85,6 +92,7 @@ async fn installed_gate_names_its_verdict_even_in_observe_mode() {
         access: Some(table),
         ..Default::default()
     });
+    let router2 = gw.clone().router();
     let resp = gw
         .router()
         .oneshot(
@@ -108,8 +116,30 @@ async fn installed_gate_names_its_verdict_even_in_observe_mode() {
     assert!(reason.contains("gate=installed"), "必须说清门装上了: {reason}");
     assert!(reason.contains("effect=Deny"), "必须带判定（本例：默认拒绝）: {reason}");
     assert!(reason.contains("observe_only=true"), "必须带观察态标记: {reason}");
-    /* 观察态 ⇒ 仍然 pass（不改行为）；但"本来会拒"已经在 reason 里具名。 */
-    assert_eq!(v["decision"], "pass", "观察态应当放行: {v}");
+    /* 2026-12-03 契约变更（K16-M3）：决策**照实报**，是否拦由 `observe_only` 决定。
+     * 旧断言 `decision == "pass"` 是"观察态一律 pass"时代的写法 —— 它让决策成为一个
+     * 与判定无关的常量，消费方无法分辨"放行"与"记录但放行"。现在两者分列：
+     *   decision = 判定（reject），observe_only = 是否执行它（true）。
+     * 消费方（anaphase）按 `observe_only` 决定拦不拦（见其 `GateVerdict::Observed`）。 */
+    assert_eq!(v["decision"], "reject", "决策如实报判定，不再恒 pass: {v}");
+    assert_eq!(v["effect"], "Deny", "判定本身要能单独读: {v}");
+    assert_eq!(v["observe_only"], true, "是否执行由这个字段决定: {v}");
+    /* 反样本：同一扇门，允许的规则仍须报 pass —— 否则上面的 reject 可能只是常量。 */
+    let allowed = json!({"scope":"anaphase","job_id":"j2","index":2,"tool":"allow_me","args_json":"{}"});
+    let resp2 = router2
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/security/gate")
+                .header("content-type", "application/json")
+                .body(Body::from(allowed.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let b2 = axum::body::to_bytes(resp2.into_body(), usize::MAX).await.unwrap();
+    let v2: Value = serde_json::from_slice(&b2).unwrap();
+    assert_eq!(v2["decision"], "pass", "允许的规则必须报 pass（证明 reject 不是常量）: {v2}");
 }
 
 /// M1b-2b：**M1 验收②** —— "每次判定在审计里留下一行"。
