@@ -182,7 +182,12 @@ struct GateCheckIn {
 /// 回给 anaphase 的判定（逐字对齐 `anaphase-helix/src/adapters/security_gate.rs:57`）。
 #[derive(serde::Serialize)]
 struct GateResponseOut {
+    /// 消费方词汇（`anaphase` 的映射表）：`pass` / `reject`。**由 `effect` 派生**，不再写死。
     decision: String,
+    /// 准入表的原始判定（`Allow` / `Deny`），可归因。
+    effect: String,
+    /// `true` = 只记录不拦（ADR-0005 H-6 观察态）。消费方按此字段决定是否真拦。
+    observe_only: bool,
     reason: String,
 }
 
@@ -229,6 +234,26 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
      * ⚠️ `args_json` 只报**长度**，不报内容（脱敏的最小形态；真正的 redact 在 M1b 借 Tuck 的 redact 模块）。 */
     let labels = check.identity_labels.len();
 
+    /* 2026-12-03 授权：把 `decision` 接到**已算出**的准入判定上（`adm.effect`），不再写死 `pass`。
+     * 观察态（`observe_only=true`）时**判定照实报、拦截交给消费方按字段决定** ⇒ 在线行为不变；
+     * 收紧（`observe_only=false`）时消费方会真拦 —— 这一步改变放行行为，需显式配置。 */
+    #[cfg(feature = "access")]
+    let (observing, effect_label) = match &adm {
+        Some(a) => (a.observe_only, format!("{:?}", a.effect)),
+        None => (true, "None".to_string()),
+    };
+    #[cfg(not(feature = "access"))]
+    let (observing, effect_label) = (true, "None".to_string());
+
+    #[cfg(feature = "access")]
+    let verdict = match adm.as_ref().map(|a| a.effect) {
+        Some(crate::access::Effect::Allow) => "pass",
+        Some(crate::access::Effect::Deny) => "reject",
+        None => "pass",
+    };
+    #[cfg(not(feature = "access"))]
+    let verdict = "pass";
+
     /* ★ M1b-2b：落审计行（M1 验收②："每次判定在审计里留下一行 ⇒ 诱骗有迹可循"）。
      *
      * 口径与 HTTP 响应**逐字同一套**（decision/reason/tool/rule/observe_only）——
@@ -246,8 +271,11 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
                     "tool": check.tool,
                     "args_len": check.args_json.len(),
                     "labels": labels,
-                    "decision": "pass",
-                    "observe_only": true,
+                    /* 2026-12-03：账本与响应**同一套词**（一物一名）——都由 `verdict` 派生，
+                     * 不再各自写死 `pass`。observing 时 `observe_only=true` 自己会说明。 */
+                    "decision": verdict,
+                    "effect": effect_label,
+                    "observe_only": observing,
                     "reason": why,
                 });
                 let rec = { chain.lock().unwrap().append(&tuck_audit::SystemClock, payload) };
@@ -263,7 +291,9 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
     let audit_note = "audit=none(no-feature)".to_string();
 
     let body = GateResponseOut {
-        decision: "pass".to_string(),
+        decision: verdict.to_string(),
+        effect: effect_label.clone(),
+        observe_only: observing,
         reason: format!(
             "{why}; tool={} job={} index={} args_len={} labels={}; {audit_note}",
             check.tool, check.job_id, check.index, check.args_json.len(), labels
