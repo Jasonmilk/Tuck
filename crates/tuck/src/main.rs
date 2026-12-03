@@ -154,6 +154,32 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
 
     let router = governance_router(std::sync::Arc::new(state), rules, tuck_gateway::matrix::PolicyMatrix::default(), auth);
     // ① 安全门挂到 served router：同一端口、只多这一条路由（不 merge 两个完整 router，避免 path 冲突）。
+    /* 2026-12-03 授权：把准入表 + 审计链接到既有 `/v1/security/gate`。
+     * 口径：`access_rules_path` 为空 ⇒ **没装门**（`gate=none` 逐字保留），不是"装了空表"。
+     * `access_observe_only` 默认 true ⇒ 装表不改变放行行为（ADR-0005 H-6 的观察态）。 */
+    #[cfg(feature = "access")]
+    let access_table = if gw.access_rules_path.is_empty() {
+        None
+    } else {
+        let raw = std::fs::read_to_string(&gw.access_rules_path)?;
+        let rules: Vec<tuck_gateway::access::AccessRule> = serde_json::from_str(&raw)?;
+        let cfg = tuck_gateway::access::AccessConfig {
+            observe_only: gw.access_observe_only,
+            ..Default::default()
+        };
+        Some(tuck_gateway::access::AccessTable::compile(rules, cfg).map_err(|e| format!("access table: {e}"))?)
+    };
+    #[cfg(feature = "audit_chain")]
+    let gate_chain = if gw.audit_path.is_empty() {
+        None
+    } else {
+        Some(std::sync::Arc::new(std::sync::Mutex::new(
+            tuck_audit::AuditChain::open(std::path::Path::new(&gw.audit_path))?,
+        )))
+    };
+    #[cfg(feature = "access")]
+    let router = tuck_gateway::mount_security_gate_with(router, gw.upstream.clone(), access_table, gate_chain);
+    #[cfg(not(feature = "access"))]
     let router = tuck_gateway::mount_security_gate(router, gw.upstream.clone());
     let addr = format!("{}:{}", config.server.host, config.server.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

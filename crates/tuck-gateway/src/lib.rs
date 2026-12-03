@@ -170,6 +170,8 @@ impl Gateway {
 /// anaphase 送来的门检请求（逐字对齐 `anaphase-helix/src/security.rs:46`）。
 #[derive(serde::Deserialize)]
 struct GateCheckIn {
+    /// 调用方 scope（准入表的匹配维度）。缺省空 ⇒ 不匹配任何规则 ⇒ 落到 default_action。
+    #[serde(default)] scope: String,
     #[serde(default)] job_id: String,
     #[serde(default)] index: u32,
     #[serde(default)] tool: String,
@@ -199,7 +201,7 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
      * 该结构体的注释写着 "Carried so the caller can log without enforcing (H-6)"，
      * ⇒ **它就是为"观察态 + 可归因"设计的**，此处直接复用，不新造。 */
     #[cfg(feature = "access")]
-    let adm = gw.config.access.as_ref().map(|t| t.admit("", &check.tool));
+    let adm = gw.config.access.as_ref().map(|t| t.admit(&check.scope, &check.tool));
 
     let why = {
         #[cfg(feature = "access")]
@@ -331,7 +333,32 @@ async fn chat_completions(
 /// chain are configured elsewhere today, so in this build the gate answers honestly
 /// (`gate=none`, observe mode) instead of pretending it decided.
 pub fn mount_security_gate(router: axum::Router, upstream: impl Into<String>) -> axum::Router {
-    let config = GatewayConfig { upstream: upstream.into(), ..Default::default() };
+    mount_security_gate_with(router, upstream, None, None)
+}
+
+/// 装配型挂载：把**准入表**与**审计链**接到既有 `/v1/security/gate`（2026-12-03 授权）。
+///
+/// 口径（I7，沿用 `state.rs` 的既有注释）：`None` = **没装**，不是"装了个空的"。
+/// 未装配时与 `mount_security_gate` 完全同形（同一路由、同一 `GatewayConfig::default()`），
+/// ⇒ 既有调用点行为逐字不变。
+pub fn mount_security_gate_with(
+    router: axum::Router,
+    upstream: impl Into<String>,
+    #[cfg(feature = "access")] access: Option<crate::access::AccessTable>,
+    #[cfg(feature = "audit")] chain: Option<std::sync::Arc<std::sync::Mutex<tuck_audit::AuditChain>>>,
+    #[cfg(not(feature = "access"))] _access: Option<()>,
+    #[cfg(not(feature = "audit"))] _chain: Option<()>,
+) -> axum::Router {
+    #[allow(unused_mut)]
+    let mut config = GatewayConfig { upstream: upstream.into(), ..Default::default() };
+    #[cfg(feature = "access")]
+    {
+        config.access = access;
+    }
+    #[cfg(feature = "audit")]
+    {
+        config.chain = chain;
+    }
     let gate: axum::Router = axum::Router::new()
         .route("/v1/security/gate", axum::routing::post(security_gate))
         .with_state(std::sync::Arc::new(Gateway::new(config)));

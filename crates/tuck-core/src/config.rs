@@ -342,6 +342,13 @@ pub struct GatewayConfig {
     /// Detection rules JSON file path (array of `Rule`). Empty = no rules.
     #[serde(default)]
     pub rules_path: String,
+    /// Access-admission rules JSON file (array of `AccessRule`, feature `access`).
+    /// Empty = **没装门**（`gate=none`），不是"装了空表"——空表拒绝一切，没表只是弃权。
+    #[serde(default)]
+    pub access_rules_path: String,
+    /// `true` = 只记录不拦（ADR-0005 H-6 的观察态）。默认 `true`：装表不会当场改变放行行为。
+    #[serde(default = "default_true")]
+    pub access_observe_only: bool,
 }
 
 /// Server configuration.

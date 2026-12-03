@@ -20,6 +20,9 @@ gateway = [
     "tuck-gateway/redact",
     "tuck-gateway/audit",
 ]
+# 2026-12-03 授权：安全门装配（准入表 + 门行审计）。仍是按需加载：不开这两个特性 ⇒ gate=none。
+access = ["tuck-gateway/access"]
+audit_chain = ["tuck-gateway/audit"]
 
 [dependencies]
 tuck-core = { path = "../tuck-core" }
