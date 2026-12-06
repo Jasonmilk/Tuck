@@ -139,6 +139,9 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
     }
     // Audit chain (feature `audit`): tamper-evident ledger for every call.
     if !gw.audit_path.is_empty() {
+        if let Some(dir) = std::path::Path::new(&gw.audit_path).parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("audit dir {}: {e}", dir.display()))?;
+        }
         let chain = tuck_audit::AuditChain::open(std::path::Path::new(&gw.audit_path))?;
         state = state.with_chain(chain);
     }
@@ -173,6 +176,11 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
     let gate_chain = if gw.audit_path.is_empty() {
         None
     } else {
+        /* 默认路径可能还不存在（`$HOME/.helix/tuck/`）：**先建父目录**，否则 Tuck 起不来
+         * 而且报的是一句没有上下文的 `No such file or directory`（2026-12-06 实测）。 */
+        if let Some(dir) = std::path::Path::new(&gw.audit_path).parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("audit dir {}: {e}", dir.display()))?;
+        }
         Some(std::sync::Arc::new(std::sync::Mutex::new(
             tuck_audit::AuditChain::open(std::path::Path::new(&gw.audit_path))?,
         )))

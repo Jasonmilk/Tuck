@@ -78,6 +78,10 @@ pub fn init_logging(config: &LogConfig) -> Result<LoggingGuard, LoggingError> {
 
     // Step 2: Open log file if specified
     let (file_handle, is_file) = if let Some(path) = &config.file_path {
+        /* 日志目录可能还不存在（新机/默认路径）⇒ 先建，否则 Tuck 起不来且报 `NotFound`。 */
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            std::fs::create_dir_all(dir).map_err(|e| std::io::Error::new(e.kind(), format!("log dir {}: {e}", dir.display())))?;
+        }
         let file = File::options()
             .create(true)
             
