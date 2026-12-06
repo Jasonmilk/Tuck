@@ -6,6 +6,7 @@ license.workspace = true
 description = "Tuck content-governance gateway — OpenAI-compatible proxy, detection, policy, redaction"
 
 [features]
+anchor = ["tuck-audit/anchor"]
 default = []
 # Inbound detection + policy matrix (mapping/guard/hold tables).
 policy = []

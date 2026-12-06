@@ -279,7 +279,7 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
                     "observe_only": observing,
                     "reason": why,
                 });
-                let rec = { chain.lock().unwrap().append(&tuck_audit::SystemClock, payload) };
+                let rec = { let mut c = chain.lock().unwrap(); append_record(&mut c, payload) };
                 match rec {
                     Ok(r) => format!("audit=ok seq={}", r.seq),
                     Err(e) => format!("audit=failed: {e}"),
@@ -394,4 +394,20 @@ pub fn mount_security_gate_with(
         .route("/v1/security/gate", axum::routing::post(security_gate))
         .with_state(std::sync::Arc::new(Gateway::new(config)));
     router.merge(gate)
+}
+
+/// 追加一条审计记录：**开了 anchor 就走签名版**（链头签名进锚点记录），否则普通追加。
+/// 为什么要统一入口：gateway 有两处写账（转发/安全门），两处各写一遍必然漂。
+pub fn append_record(
+    chain: &mut tuck_audit::AuditChain,
+    payload: serde_json::Value,
+) -> Result<tuck_audit::AuditRecord, tuck_audit::AuditError> {
+    #[cfg(feature = "anchor")]
+    {
+        chain.append_anchored(&tuck_audit::SystemClock, payload)
+    }
+    #[cfg(not(feature = "anchor"))]
+    {
+        chain.append(&tuck_audit::SystemClock, payload)
+    }
 }

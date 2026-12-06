@@ -37,7 +37,7 @@ pub(crate) fn record(p: &Pipeline, kind: &str, trace_id: &str, payload: serde_js
                     "trace_id": trace_id,
                     "data": payload,
                 });
-                let _ = chain.append(&tuck_audit::SystemClock, entry);
+                let _ = crate::append_record(&mut chain, entry);
             }
         }
     }

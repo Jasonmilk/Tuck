@@ -126,6 +126,19 @@ pub struct TuckConfig {
 
 /// 审计链的**外置默认值**：`$HOME/.helix/tuck/audit.chain`。
 /// 纯函数（home 由调用方给）⇒ 规则可离线判，不受并行测试改 env 的影响。
+/// 解析 Ed25519 私钥 seed（32 字节 hex）。**只认这一种输入**：不猜 PEM、不猜 base64。
+pub fn parse_anchor_seed(hex: &str) -> Result<[u8; 32], String> {
+    let t = hex.trim();
+    if t.len() != 64 {
+        return Err(format!("anchor key must be 64 hex chars (32-byte seed), got {}", t.len()));
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&t[i * 2..i * 2 + 2], 16).map_err(|e| format!("anchor key not hex: {e}"))?;
+    }
+    Ok(out)
+}
+
 pub fn default_audit_path(enabled: bool, configured: &str, home: Option<&str>) -> Option<String> {
     if !enabled || !configured.is_empty() {
         return None;
@@ -354,6 +367,12 @@ pub struct GatewayConfig {
     /// Tamper-evident audit chain file path (feature `audit`).
     #[serde(default)]
     pub audit_path: String,
+    /// 链头签名间隔（0 = 不签名）。签名=把链头的哈希交给私钥签一次 ⇒ 事后改链骗不过公钥。
+    #[serde(default)]
+    pub audit_anchor_every: u64,
+    /// Ed25519 私钥（**32 字节 seed 的 hex 文件**）。只有不空且 every>0 才启用签名。
+    #[serde(default)]
+    pub audit_anchor_key: String,
     /// Detection rules JSON file path (array of `Rule`). Empty = no rules.
     #[serde(default)]
     pub rules_path: String,
@@ -716,6 +735,17 @@ fn default_metrics_path() -> String {
         assert_eq!(default_audit_path(true, "/var/x.chain", Some("/home/u")), None, "显式配置优先");
         assert_eq!(default_audit_path(false, "", Some("/home/u")), None, "网关关闭不生成路径");
         assert_eq!(default_audit_path(true, "", None), None, "没有 HOME 就不猜");
+    }
+
+
+    /// 锚点私钥解析：**hex 32 字节**；长度/字符不对 ⇒ 具名错误（不猜、不静默）。
+    #[test]
+    fn anchor_seed_parses_only_real_ed25519_seeds() {
+        let ok = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        assert_eq!(parse_anchor_seed(ok).map(|s| s.len()), Ok(32));
+        assert!(parse_anchor_seed("abcd").is_err(), "长度不对必须报错");
+        assert!(parse_anchor_seed("zz").is_err(), "非 hex 必须报错");
+        assert!(parse_anchor_seed("").is_err(), "空必须报错");
     }
 
 #[cfg(test)]

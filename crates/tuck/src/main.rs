@@ -26,11 +26,44 @@ struct Cli {
     /// Configuration file path (TOML).
     #[arg(short, long)]
     config: Option<String>,
+
+    /// 离线验锚点：`--verify-anchors <chain> --anchor-pubkey <hexfile>`（不启动服务）
+    #[arg(long, value_name = "CHAIN")]
+    verify_anchors: Option<String>,
+    /// 公钥（32 字节 hex 文件）
+    #[arg(long, value_name = "FILE")]
+    anchor_pubkey: Option<String>,
+    /// 至少要多少个锚点才算通过（默认 1）
+    #[arg(long, default_value_t = 1)]
+    min_anchors: u64,
+    /// 只验哈希链完整性：`--verify-chain <chain>`（改一条就得红）
+    #[arg(long, value_name = "CHAIN")]
+    verify_chain: Option<String>,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+
+    if let Some(chain) = cli.verify_chain.as_deref() {
+        let report = tuck_audit::verify_chain(std::path::Path::new(chain)).map_err(|e| e.to_string())?;
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "records": report.entries, "ok": report.ok, "first_break": report.first_break, "reason": report.reason,
+        })).unwrap_or_default());
+        std::process::exit(if report.ok { 0 } else { 1 });
+    }
+
+    #[cfg(feature = "anchor")]
+    if let (Some(chain), Some(pk)) = (cli.verify_anchors.as_deref(), cli.anchor_pubkey.as_deref()) {
+        let hex = std::fs::read_to_string(pk).map_err(|e| format!("pubkey {pk}: {e}"))?;
+        let key = tuck_core::config::parse_anchor_seed(&hex)?;
+        let report = tuck_audit::verify_anchors(std::path::Path::new(chain), &key, cli.min_anchors)
+            .map_err(|e| e.to_string())?;
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "anchors": report.anchors, "min_anchors": report.min_anchors, "ok": report.ok,
+        })).unwrap_or_default());
+        std::process::exit(if report.ok { 0 } else { 1 });
+    }
 
     // Load configuration (TOML file + environment variable overrides)
     let config = TuckConfig::load(cli.config.as_deref())?;
@@ -97,6 +130,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// JWT), upstream credential injection (L2), detection rules from file,
 /// tamper-evident audit chain. Everything injected from config — zero
 /// hardcoded values.
+/// 开审计链：配了锚点（`audit_anchor_every>0` + seed 文件）就**签名链头**，否则普通链。
+/// 为什么要有这一层：哈希链只能证明"没被改"，签名把"谁写的、什么时候"钉到私钥上，
+/// 公钥侧可离线验（`verify_anchors`），这才叫安全保证。
+fn open_chain(gw: &tuck_core::config::GatewayConfig) -> Result<tuck_audit::AuditChain, String> {
+    let path = std::path::Path::new(&gw.audit_path);
+    #[cfg(feature = "anchor")]
+    if gw.audit_anchor_every > 0 && !gw.audit_anchor_key.is_empty() {
+        let hex = std::fs::read_to_string(&gw.audit_anchor_key)
+            .map_err(|e| format!("anchor key {}: {e}", gw.audit_anchor_key))?;
+        let seed = tuck_core::config::parse_anchor_seed(&hex)?;
+        return tuck_audit::AuditChain::open_with_anchor(path, gw.audit_anchor_every, move |msg: &[u8]| {
+            tuck_audit::ed25519::sign(&seed, msg)
+        })
+        .map_err(|e| e.to_string());
+    }
+    tuck_audit::AuditChain::open(path).map_err(|e| e.to_string())
+}
+
 #[cfg(feature = "gateway")]
 async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<dyn std::error::Error>> {
     use tuck_gateway::{AuthConfig, GatewayState, governance_router};
@@ -142,7 +193,7 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
         if let Some(dir) = std::path::Path::new(&gw.audit_path).parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("audit dir {}: {e}", dir.display()))?;
         }
-        let chain = tuck_audit::AuditChain::open(std::path::Path::new(&gw.audit_path))?;
+        let chain = open_chain(&gw)?;
         state = state.with_chain(chain);
     }
 
