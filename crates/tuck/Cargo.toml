@@ -23,7 +23,7 @@ gateway = [
 # 2026-12-03 授权：安全门装配（准入表 + 门行审计）。仍是按需加载：不开这两个特性 ⇒ gate=none。
 access = ["tuck-gateway/access"]
 audit_chain = ["tuck-gateway/audit"]
-anchor = ["tuck-audit/anchor", "tuck-gateway/anchor"]
+anchor = ["tuck-audit/anchor", "tuck-gateway/anchor", "dep:ed25519-dalek", "dep:base64"]
 
 [dependencies]
 tuck-core = { path = "../tuck-core" }
@@ -37,4 +37,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 clap = { version = "4", features = ["derive"] }
+rand.workspace = true
+ed25519-dalek = { version = "2", optional = true }
+base64 = { version = "0.22", optional = true }
 hex = "0.4"
