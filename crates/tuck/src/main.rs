@@ -17,7 +17,17 @@ use tuck_core::{config::TuckConfig, decide_from_bytes, SecurityPolicy};
 
 /// Tuck — Helix ecosystem immune system (CI-144 PFP consumer, hard real-time security gate).
 #[derive(Parser, Debug)]
-#[command(name = "tuck", version, about)]
+#[command(
+    name = "tuck",
+    version,
+    about,
+    after_help = "FIRST RUN (development):\n  \
+  tuck --init                        # keys + config + lines for the neighbours\n  \
+  tuck -c ~/.helix/tuck/config.toml  # serve\n\
+\nCHECKS (any time, service not required):\n  \
+  tuck --verify-chain <chain>\n  \
+  tuck --verify-anchors <chain> --anchor-pubkey <pubkey.hex>"
+)]
 struct Cli {
     /// PFP header bytes as hex (e.g. "CF140000"). If omitted, runs in library mode.
     #[arg(short, long)]
@@ -76,6 +86,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "anchors": report.anchors, "min_anchors": report.min_anchors, "ok": report.ok,
         })).unwrap_or_default());
         std::process::exit(if report.ok { 0 } else { 1 });
+    }
+
+    /* 没给 `--config` 也没 `--init`：**先引导**，别让人去猜（"记不住命令"是可避免的成本）。 */
+    if cli.config.is_none() && !cli.init {
+        if let Some(home) = tuck_core::config::helix_home() {
+            let cfg = format!("{home}/config.toml");
+            if !std::path::Path::new(&cfg).exists() {
+                eprintln!(
+                    "no config at {cfg}\n\
+                     next step: `tuck --init`  (creates keys + config and prints the lines for anaphase / Cellrix)\n\
+                     then:      `tuck -c {cfg}`"
+                );
+                std::process::exit(2);
+            }
+        }
     }
 
     // Load configuration (TOML file + environment variable overrides)
@@ -200,6 +225,13 @@ async fn serve_gateway(config: tuck_core::config::TuckConfig) -> Result<(), Box<
         if !entries.is_empty() {
             state = state.with_upstreams(entries);
         }
+    }
+    #[cfg(feature = "anchor")]
+    if gw.enabled && gw.audit_anchor_every > 0 && gw.audit_anchor_key.is_empty() {
+        tracing::warn!(
+            target: "tuck::gateway",
+            "audit_anchor_every is set but audit_anchor_key is empty ⇒ the chain is NOT signed; \n             run `tuck --init` (or point audit_anchor_key at ~/.helix/tuck/keys/private_key.hex)"
+        );
     }
     // Audit chain (feature `audit`): tamper-evident ledger for every call.
     if !gw.audit_path.is_empty() {

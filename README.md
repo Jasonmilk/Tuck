@@ -162,6 +162,48 @@ let router = governance_router(state, rules, PolicyMatrix::default(), AuthConfig
 // axum::serve(listener, router).await?;
 ```
 
+## ▸ First Run — one command, no memorising
+
+Development convenience, not a production ceremony. One command prepares the machine and prints
+everything the neighbouring services need:
+
+```bash
+cargo build --features gateway,access,audit_chain,anchor
+./target/debug/tuck --init
+```
+
+It creates `~/.helix/tuck/` and, inside it:
+
+| File | What it is | Why you care |
+|---|---|---|
+| `keys/private_key.pem` · `keys/public_key.pem` | Ed25519 pair, standard PEM (openssl reads them) | the private key signs the chain head; the public key verifies it |
+| `keys/private_key.hex` · `keys/public_key.hex` | the same pair as 32-byte hex | what the binary actually reads — no conversion step |
+| `config.toml` | gateway skeleton with a **generated** credential and the anchor settings | paste-free starting point |
+
+It prints the paths plus the exact lines for the neighbours (anaphase's `reasoning_endpoint`,
+`reasoning_api_key`, `tuck_endpoint`, and the interface's `--tuck-key`), so nothing has to be
+remembered or retyped.
+
+`--init` never overwrites existing keys. `--init --force` regenerates them and says so — the old
+public key can no longer verify anchors made with the old private key. `TUCK_HOME=<dir>` puts the
+whole state somewhere else (the initialiser, the default audit path and the log all read that one
+root, so they cannot disagree).
+
+Then run it and check the two proofs:
+
+```bash
+./target/debug/tuck -c ~/.helix/tuck/config.toml &
+
+./target/debug/tuck --verify-chain ~/.helix/tuck/audit.chain
+./target/debug/tuck --verify-anchors ~/.helix/tuck/audit.chain \
+  --anchor-pubkey ~/.helix/tuck/keys/public_key.hex
+```
+
+`--verify-chain` walks the hash links and reports the first broken record (edit any record and it
+fails). `--verify-anchors` checks the signatures against the public key. They answer different
+questions: *the content is unchanged* versus *this machine signed that head*. Running both is
+currently two commands — a single `--verify-all` is not implemented yet.
+
 ## Test Coverage
 
 ```
