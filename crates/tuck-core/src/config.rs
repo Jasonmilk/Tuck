@@ -124,6 +124,15 @@ pub struct TuckConfig {
     pub metrics: MetricsConfig,
 }
 
+/// 审计链的**外置默认值**：`$HOME/.helix/tuck/audit.chain`。
+/// 纯函数（home 由调用方给）⇒ 规则可离线判，不受并行测试改 env 的影响。
+pub fn default_audit_path(enabled: bool, configured: &str, home: Option<&str>) -> Option<String> {
+    if !enabled || !configured.is_empty() {
+        return None;
+    }
+    home.filter(|h| !h.is_empty()).map(|h| format!("{h}/.helix/tuck/audit.chain"))
+}
+
 impl TuckConfig {
     /// Load configuration from a TOML file.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
@@ -151,6 +160,12 @@ impl TuckConfig {
 
         // Apply environment variable overrides
         config.apply_env_overrides();
+        /* 审计链的**外置默认值**（2026-12-06）：空 ⇒ 落到 `$HOME/.helix/tuck/audit.chain`。
+         * 覆盖链：配置文件 > 环境变量 > 这里；仍为空时 `/v1/audit` 才答 `no_audit_chain`。
+         * 为什么要有默认：不留默认值时每个部署都得自己发现"证轨为什么是空的"。 */
+        if let Some(p) = default_audit_path(config.gateway.enabled, &config.gateway.audit_path, std::env::var("HOME").ok().as_deref()) {
+            config.gateway.audit_path = p;
+        }
 
         // Final validation
         config.validate()?;
@@ -691,6 +706,17 @@ fn default_metrics_path() -> String {
 // ============================================================================
 // Tests
 // ============================================================================
+
+
+    /// 审计链默认值：**外置**、可预期、且配置优先。纯函数 ⇒ 不受并行测试改 env 影响。
+    /// 反样本：把默认去掉 ⇒ 第一条断言红（证轨会永远 404）。
+    #[test]
+    fn audit_path_has_an_external_default_and_yields_to_config() {
+        assert_eq!(default_audit_path(true, "", Some("/home/u")).as_deref(), Some("/home/u/.helix/tuck/audit.chain"));
+        assert_eq!(default_audit_path(true, "/var/x.chain", Some("/home/u")), None, "显式配置优先");
+        assert_eq!(default_audit_path(false, "", Some("/home/u")), None, "网关关闭不生成路径");
+        assert_eq!(default_audit_path(true, "", None), None, "没有 HOME 就不猜");
+    }
 
 #[cfg(test)]
 mod tests {
