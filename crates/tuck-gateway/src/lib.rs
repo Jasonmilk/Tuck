@@ -214,7 +214,7 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
         {
             match &adm {
                 Some(a) => format!(
-                    "observe_mode; gate=installed; effect={:?} rule={} observe_only={}",
+                    "gate=installed; effect={:?} rule={} observe_only={}",
                     a.effect,
                     a.rule_id.as_deref().unwrap_or("(default_action)"),
                     a.observe_only
