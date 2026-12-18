@@ -53,19 +53,22 @@ async fn gate_endpoint_exists_and_answers_the_agreed_shape() {
      * 命名不同（例：`verdict`）会让对面解析失败，而那种失败会伪装成"门拒了"。 */
     assert!(v.get("decision").is_some(), "缺少 decision: {v}");
     assert!(v.get("reason").is_some(), "缺少 reason: {v}");
-    /* M1a 一律 pass（观察态 = 不改行为）；真正的判定在 M1b。 */
-    assert_eq!(v["decision"], "pass", "M1a 应当是观察态: {v}");
+    /* 2026-12-19：没有准入表不再是 pass —— 缺席必须 fail-closed。 */
+    assert_eq!(v["decision"], "reject", "gate=none 必须拒绝: {v}");
+    assert_eq!(v["observe_only"], false, "gate=none 不得以观察态放行: {v}");
 }
 
 #[tokio::test]
 async fn gate_reason_names_whether_a_gate_is_installed() {
     /* I7（本仓 `pipeline/mod.rs:171`）：**"没有装门"不得看起来像门通过了。**
-     * M1a 未装配任何准入表 ⇒ reason 必须**明说** gate=none；返回 pass 的同时说清"没门"。 */
+     * 未装配任何准入表 ⇒ reason 必须**明说** gate=none 且必须 reject；不得用 pass 藏住没门。 */
     let (_status, v) = call(json!({"job_id": "j", "index": 3, "tool": "t", "args_json": "{}"}))
         .await;
     let reason = v["reason"].as_str().unwrap_or("");
     assert!(reason.contains("gate=none"), "未装配时必须具名 gate=none，实得: {reason}");
     assert!(reason.contains("index=3"), "应当带上调用方的 index（M1b 审计要用）: {reason}");
+    assert_eq!(v["decision"], "reject", "gate=none 不得 pass: {v}");
+    assert_eq!(v["observe_only"], false, "gate=none 不得观察态放行: {v}");
 }
 
 /// M1b-2a：**装了准入表 ⇒ `reason` 必须具名（effect / rule_id / observe_only）**。

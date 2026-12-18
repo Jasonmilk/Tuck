@@ -219,12 +219,12 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
                     a.rule_id.as_deref().unwrap_or("(default_action)"),
                     a.observe_only
                 ),
-                None => "observe_mode; gate=none —— 未装配任何准入表（I7：没有装门不得看起来像门通过了）".to_string(),
+                None => "gate=none — 未装配任何准入表；fail-closed 拒绝（I7：没有装门不得看起来像门通过了）".to_string(),
             }
         }
         #[cfg(not(feature = "access"))]
         {
-            "observe_mode; gate=none —— 本构建未启用 access feature（I7：没有装门不得看起来像门通过了）".to_string()
+            "gate=none — 本构建未启用 access feature；fail-closed 拒绝（I7：没有装门不得看起来像门通过了）".to_string()
         }
     };
     /* ★ 三个字段 M1a 就用了（而不是等到 M1b）——两个理由：
@@ -241,19 +241,19 @@ async fn security_gate(State(gw): State<Arc<Gateway>>, Json(check): Json<GateChe
     #[cfg(feature = "access")]
     let (observing, effect_label) = match &adm {
         Some(a) => (a.observe_only, format!("{:?}", a.effect)),
-        None => (true, "None".to_string()),
+        None => (false, "None".to_string()),
     };
     #[cfg(not(feature = "access"))]
-    let (observing, effect_label) = (true, "None".to_string());
+    let (observing, effect_label) = (false, "None".to_string());
 
     #[cfg(feature = "access")]
     let verdict = match adm.as_ref().map(|a| a.effect) {
         Some(crate::access::Effect::Allow) => "pass",
         Some(crate::access::Effect::Deny) => "reject",
-        None => "pass",
+        None => "reject",
     };
     #[cfg(not(feature = "access"))]
-    let verdict = "pass";
+    let verdict = "reject";
 
     /* ★ M1b-2b：落审计行（M1 验收②："每次判定在审计里留下一行 ⇒ 诱骗有迹可循"）。
      *
@@ -361,8 +361,8 @@ async fn chat_completions(
 /// merging two routers that would collide on `/v1/chat/completions`.
 ///
 /// The caller passes only the upstream URL here: the static access table and the audit
-/// chain are configured elsewhere today, so in this build the gate answers honestly
-/// (`gate=none`, observe mode) instead of pretending it decided.
+/// chain are configured elsewhere today. With no table this now answers `reject` and
+/// names `gate=none` (fail-closed, 2026-12-19) instead of pretending a missing table passed.
 pub fn mount_security_gate(router: axum::Router, upstream: impl Into<String>) -> axum::Router {
     mount_security_gate_with(router, upstream, None, None)
 }

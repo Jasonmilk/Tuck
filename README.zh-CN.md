@@ -17,7 +17,7 @@
 |---|---|
 | **本仓现在健康吗？怎么自证？** | `bash tools/verify.sh`（判读：`exit 0` + `TUCK-VERIFY: 全绿`；其中含**每个 crate 各自 `--all-features` 可编译**） |
 | **运行/探针的账在哪？** | `ledger/`（append-only，见 `ledger/README.md`） |
-| **「做」那道门现在是什么状态？** | `POST /v1/security/gate`（**观察态**：未装配准入表时回 `pass` 并**具名 `gate=none`**） |
+| **「做」那道门现在是什么状态？** | `POST /v1/security/gate`（**fail-closed**：未装配准入表时回 `reject` 并**具名 `gate=none`**；2026-12-19 更正） |
 | **遇到怪事 / 是否已知？** | `helix-mind/docs/helixECO/KNOWN_ISSUES.md`（唯一跨仓登记册） |
 | **我们现在在哪？下一步？** | `helix-mind/docs/helixECO/STATUS-2026-10-10.md` |
 
@@ -57,8 +57,9 @@ vs 工作区构建）· **K25**（那套"偶尔红"：被 drop 的 shutdown 发�
 
 ### ③ 本轮**新为真**的事（免得把本文件读成全部）
 
-- **`POST /v1/security/gate`** —— "做"那道门。**现为观察态**：未装配准入表时回答 `pass`
-  **并具名 `gate=none`**（**没装门不得看起来像门通过了**）。每次判定落一行审计，用**与 HTTP 响应同一套词汇**（一物一名）。
+- **`POST /v1/security/gate`** —— "做"那道门。**没装准入表时 fail-closed**：回答 `reject`
+  **并具名 `gate=none`**（**没装门不得看起来像门通过了**；2026-12-19 更正）。
+  装了表仍可显式选择 `observe_only`。每次判定落一行审计，用**与 HTTP 响应同一套词汇**（一物一名）。
 - **`ledger/`** —— Tuck 早就有验证，但**不留痕**；现在留了。
 - **`tools/verify.sh`** —— 上面那条自证。
 

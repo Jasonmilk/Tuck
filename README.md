@@ -45,8 +45,9 @@ vs workspace build) · **K25** (the "flaky" suite: a dropped shutdown sender sil
 
 ### ③ What is *newly* true (so this file is not read as the whole story)
 
-- **`POST /v1/security/gate`** — the door on "do". **Observation-only for now**: with no admission table
-  installed it answers `pass` **and names `gate=none`** (an absent door must not look like a door that passed).
+- **`POST /v1/security/gate`** — the door on "do". **Fail-closed when no admission table is installed**:
+  it answers `reject` and names `gate=none` (an absent door must not look like a door that passed;
+  corrected 2026-12-19). An installed table may still opt into explicit `observe_only`.
   One audit row per verdict, in the same vocabulary it returns over HTTP (one name, one thing).
 - **`ledger/`** — Tuck already had verification; it left no trace. Now it does.
 - **`tools/verify.sh`** — the self-check above.
